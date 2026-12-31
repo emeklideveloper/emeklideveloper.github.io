@@ -101,7 +101,7 @@ const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const W=6.5,TOP=151;
 const LEVEL=[
  [-3,3.2,4.5],[3,6.4,4.2],[-2.5,9.8,4],[3.2,13.2,3.8],[-3.6,16.6,3.6],[1,19.8,3.2],[4.5,23,3.2],[-1,26.2,3.4],
- [-4.6,30,3],[.5,33.4,2.4],[4.6,36.6,2.8,'s',8],[0,40,2.3],[-4.4,43.2,2.8,'s',-8],[-.5,46.6,2.2],[3.8,50,2.6,'m',1.2],[-2.8,53.4,2.6],[2,56.6,3.4],
+ [-4.6,30,3],[.5,33.4,2.4],[4.6,36.6,2.8,'s',8],[0,40,2.3],[-4.4,43.2,2.8,'s',-8],[-.5,46.6,2.2],[3.8,50,2.6,'m',1.2],[-2.3,53.4,3.6],[2,56.6,3.4],
  [-3.6,60,3],[1.6,63.2,2.6],[4.8,66.6,2.8],[0,70,2.6],[-4.4,73.4,2.8],[.4,76.8,2.6,'m',1.5],[4.5,80.2,2.8],[-.6,83.4,2.6],[-4.7,86.8,3],
  [0,90,3.4],[4.7,93.2,3.6,'i'],[-.4,96.6,2.8],[-4.7,100,3.6,'i'],[0,103.2,3.2,'i'],[4.6,106.6,2.6],[-.6,110,2.6,'c'],[-4.7,113.2,3.6,'i'],[.8,116.6,2.6],[4.7,120,3,'c'],
  [0,123.4,3],[-4.4,126.8,2.6,'c'],[0,130,2.4,'m',1.8],[4.5,133.4,2.6],[0,136.8,2.4,'c'],[-4.5,140,2.4],[-.2,143.4,2.4,'m',2],[4.5,146.8,2.6],[0,TOP,6],
@@ -137,6 +137,8 @@ const {Engine,Bodies,Body,Composite,Events}=Matter,S=40,G=25,ROPE=6.5,HOLD=2.3,R
 const engine=Engine.create({positionIterations:10,velocityIterations:8});
 const wheel=Bodies.rectangle(0,0,2*R*S,2*R*S,{friction:.9,restitution:.12,frictionAir:.002,density:.002});
 const stat=(x,y,w,h,o)=>Bodies.rectangle(x*S,-y*S,w*S,h*S,{isStatic:true,friction:.9,...o});
+// Duvarla basamak arasında tekerleğin kama gibi girebileceği dar boşlukları kapat
+for(const l of LEVEL){if(l[3]==='b'||l[3]==='m')continue;const s=Math.sign(l[0]),kenar=Math.abs(l[0])+l[2]/2,bos=W-kenar;if(s&&bos>.02&&bos<1.65){l[2]+=bos;l[0]+=s*bos/2}}
 const ledges=[[0,0,2*W+4,'s'],...LEVEL].map((d,i)=>{
   const [x,y,w,t='s',k=0]=d,h=i?.7:2;
   const l={i,x,y,w,h,t,k,on:true,tim:0,back:0,cx:x};
@@ -146,14 +148,14 @@ const TOPI=LEVEL.findIndex(l=>l[1]===TOP)+1;
 Composite.add(engine.world,[wheel,stat(-W-3,80,6,240),stat(W+3,80,6,240),...ledges.map(l=>l.body)]);
 
 let st='menu',T=0,time=0,falls=0,thr=0,lost=0,best=0,easy=false,cp=0,sup=ledges[0],off=0,lastY=0,
-    gx=0,gy=0,gvx=0,gvy=0,drag=false,rl=ROPE,yank=false,calmN=0,flyT=0,pullT=0,px=0,py=0,idle=0,zone=-1,winT=0,wind=0,seen=0;
+    gx=0,gy=0,gvx=0,gvy=0,dx0=0,dy0=0,dt0=0,dtk=0,drag=false,rl=ROPE,yank=false,calmN=0,flyT=0,pullT=0,px=0,py=0,idle=0,zone=-1,winT=0,wind=0,seen=0;
 const wx=()=>wheel.position.x/S,wy=()=>-wheel.position.y/S;
 const surf=(l,o)=>l.y+(l.t==='s'?Math.tan(l.k*Math.PI/180)*o:0);
 function hold(){off=clamp(off,-W+.65-sup.cx,W-.65-sup.cx);Body.setPosition(wheel,{x:(sup.cx+off)*S,y:-(surf(sup,off)+HOLD)*S});Body.setAngle(wheel,0);Body.setVelocity(wheel,{x:0,y:0});Body.setAngularVelocity(wheel,0)}
 function putOn(l,o=0){sup=l;off=o;gx=l.cx+o;gy=surf(l,o);lastY=gy;hold();st='aim';drag=false;idle=0;l.tim=0}
 function release(vx,vy){
   Body.setVelocity(wheel,{x:vx*S/60,y:-vy*S/60});Body.setAngularVelocity(wheel,vx*.006);
-  st='fly';flyT=0;calmN=0;drag=false;rl=ROPE;yank=false;gvx=gvy=0}
+  st='fly';flyT=0;dt0=dtk=0;dx0=1e9;calmN=0;drag=false;rl=ROPE;yank=false;gvx=gvy=0}
 function throwW(vx,vy){if(st!=='aim')return;thr++;release(vx,vy);fx.throw()}
 function doYank(){
   if(st!=='fly'||yank||drag||flyT<.12)return;yank=true;
@@ -199,9 +201,15 @@ function tick(){
   for(const l of ledges)if(l.on&&l.t!=='b'){const o=wx()-l.cx;if(Math.abs(o)<l.w/2+.3&&Math.abs(wy()-surf(l,o)-R)<.4)under=l}
   const lv=under&&under.t==='m'?Math.cos(T*.9+under.i)*.9*under.k*S/60:0;
   calmN=under&&Math.hypot(v.x-lv,v.y)<.35&&Math.abs(Body.getAngularVelocity(wheel))<.02?calmN+1:0;
-  if(calmN>14||(flyT>14&&under)){
+  // Takılma: tekerlek yarım saniyedir yerinde sayıyorsa en yakın basamağa al, basamak yoksa ortaya doğru it
+  if(Math.hypot(wx()-dx0,wy()-dy0)>.22){dx0=wx();dy0=wy();dt0=flyT}
+  if(calmN<=14&&flyT-dt0>.55){
+    let en=1.7;for(const l of ledges)if(l.on&&l.t!=='b'){const o=clamp(wx()-l.cx,-l.w/2,l.w/2),d=Math.hypot(wx()-l.cx-o,wy()-surf(l,o)-R);if(wy()>surf(l,o)-.5&&d<en){en=d;under=l}}
+    if(under)calmN=99;else{dt0=flyT;dtk++;Body.setVelocity(wheel,{x:-Math.sign(wx()||1)*(4+dtk*2)*S/60,y:-(6+dtk*2)*S/60});Body.setAngularVelocity(wheel,.15)}
+  }
+  if(calmN>14){
     sup=under;off=clamp(wx()-under.cx,-under.w/2+.1,under.w/2-.1);sup.tim=0;px=gx;py=gy;pullT=0;st='pull'}
-  else if(flyT>18)putOn(ledges[0],0);
+  else if(flyT>25){const l=ledges.reduce((a,b)=>b.on&&b.t!=='b'&&b.y<=wy()&&b.y>a.y?b:a,ledges[0]);putOn(l,0)}
 }
 function landed(){
   const y=surf(sup,off),d=y-lastY;hold();st='aim';idle=0;drag=false;best=Math.max(best,y);
@@ -501,7 +509,7 @@ async function baslat(){
   devamDugmesi();rakip();raf=requestAnimationFrame(t=>{draw(t);$('yuk').hidden=true;if(ICERDE)YT.game.gameReady()});
   document.fonts.load('700 40px Rubik').then(bayraklar,bayraklar)}
 baslat();
-window.KARE={ledges,TOPI,tick,throwW,putOn,start,set test(v){test=v},get s(){return{st,i:sup.i,gy,falls,T,time}},go(i,o){putOn(ledges[i],o||0)}};
+window.KARE={get w(){return{x:wx(),y:wy()}},ledges,TOPI,tick,throwW,putOn,start,set test(v){test=v},get s(){return{st,i:sup.i,gy,falls,T,time}},go(i,o){putOn(ledges[i],o||0)}};
 }
 </script>
 </body>
